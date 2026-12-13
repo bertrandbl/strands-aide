@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Strands - aide</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #ffffff; --fg: #111111; --muted: #666666;
+    --cell: #f2f2f2; --border: #d0d0d0; --sel: #ffd166;
+    --btn: #111111; --btn-fg: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #121212; --fg: #f5f5f5; --muted: #9a9a9a;
+      --cell: #1f1f1f; --border: #3a3a3a; --sel: #ffd166;
+      --btn: #f5f5f5; --btn-fg: #111111;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  body {
+    padding: env(safe-area-inset-top, 0px) 12px env(safe-area-inset-bottom, 0px);
+    max-width: 480px; margin: 0 auto;
+  }
+  h1 { font-size: 18px; margin: 16px 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
+  .history { margin-bottom: 14px; }
+  .history select {
+    font: inherit; font-size: 14px; width: 100%; padding: 9px 12px;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: var(--cell); color: var(--fg);
+  }
+  .grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .wrap { position: relative; }
+  .links { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .cell {
+    aspect-ratio: 1; display: flex; align-items: center; justify-content: center;
+    background: var(--cell); border: 1px solid var(--border); border-radius: 10px;
+    font-size: 22px; font-weight: 600;
+  }
+  .cell.sel { background: var(--sel); color: #111; }
+  .cell.start { outline: 3px solid var(--fg); outline-offset: -4px; }
+  .current { min-height: 22px; font-size: 15px; margin: 10px 0; color: var(--muted); }
+  .current b { color: var(--fg); letter-spacing: 1px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; align-items: center; }
+  button {
+    font: inherit; font-size: 14px; padding: 9px 14px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--cell); color: var(--fg); cursor: pointer;
+  }
+  button.primary { background: var(--btn); color: var(--btn-fg); border-color: var(--btn); }
+  button:disabled { opacity: .4; cursor: default; }
+  .swatch { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+  .swatch.on { border-color: var(--fg); }
+  .found { margin-top: 14px; }
+  .found h2 { font-size: 14px; color: var(--muted); font-weight: 600; margin: 0 0 6px; }
+  .item {
+    display: flex; align-items: center; gap: 10px; padding: 8px 10px;
+    border-radius: 10px; border: 1px solid var(--border); margin-bottom: 6px;
+    font-size: 14px; cursor: pointer;
+  }
+  .item .dot { width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto; }
+  .item .lbl { flex: 1; letter-spacing: 1px; }
+  .count { font-size: 13px; color: var(--muted); margin-top: 6px; }
+</style>
+</head>
+<body>
+  <h1>Strands - aide</h1>
+  <div class="sub" id="theme">Chargement des grilles…</div>
+
+  <div class="history">
+    <select id="gridSelect" aria-label="Historique des grilles"></select>
+  </div>
+
+  <div class="wrap">
+    <div class="grid" id="grid"></div>
+    <svg class="links" id="links"></svg>
+  </div>
+  <div class="current" id="current">Glisse sur les lettres pour sélectionner un mot.</div>
+
+  <div class="toolbar">
+    <button class="primary" id="add" disabled>Marquer le mot</button>
+    <button id="clear" disabled>Effacer la sélection</button>
+    <button id="undo" disabled>Annuler</button>
+  </div>
+  <div class="toolbar" id="swatches"></div>
+
+  <div class="found">
+    <h2 id="foundTitle">Mots marqués (0)</h2>
+    <div id="list"></div>
+    <div class="count">Touche un mot marqué pour le retirer. Le contour marque la première lettre de chaque mot.</div>
+  </div>
+
+<script>
+  const COLS = 6;
+  const COLORS = ["#ffd166", "#06d6a0", "#ef476f", "#118ab2", "#c77dff"];
+  const MONTHS = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+
+  // Les grilles viennent de grids.json, mis à jour chaque matin par une action GitHub.
+  // Chaque grille garde ses propres marques (dans le navigateur) et son annulation.
+  let GRIDS = [];
+  let curIdx = 0;
+  let G = null;
+  let letters = "";
+
+  let sel = [];
+  let dragging = false;
+  let color = COLORS[0];
+
+  const gridEl = document.getElementById("grid");
+  const curEl = document.getElementById("current");
+  const addBtn = document.getElementById("add");
+  const clearBtn = document.getElementById("clear");
+  const undoBtn = document.getElementById("undo");
+  const listEl = document.getElementById("list");
+  const foundTitle = document.getElementById("foundTitle");
+  const swatchEl = document.getElementById("swatches");
+  const themeEl = document.getElementById("theme");
+  const selectEl = document.getElementById("gridSelect");
+
+  function frLabel(iso) {
+    const [y, m, d] = iso.split("-").map(Number);
+    return d + " " + MONTHS[m - 1] + " " + y;
+  }
+
+  async function loadGrids() {
+    const res = await fetch("grids.json?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) throw new Error(res.status);
+    const data = await res.json();
+    GRIDS = data.map(g => ({ label: frLabel(g.date), theme: g.theme, rows: g.rows, found: [], history: [] }));
+  }
+
+  COLORS.forEach((c, k) => {
+    const b = document.createElement("button");
+    b.className = "swatch" + (k === 0 ? " on" : "");
+    b.style.background = c;
+    b.setAttribute("aria-label", "Couleur " + (k + 1));
+    b.onclick = () => {
+      color = c;
+      swatchEl.querySelectorAll(".swatch").forEach(s => s.classList.remove("on"));
+      b.classList.add("on");
+    };
+    swatchEl.appendChild(b);
+  });
+
+  function buildGrid() {
+    gridEl.innerHTML = "";
+    letters.split("").forEach((ch, i) => {
+      const d = document.createElement("div");
+      d.className = "cell";
+      d.dataset.i = i;
+      d.textContent = ch;
+      gridEl.appendChild(d);
+    });
+  }
+
+  function switchGrid(k) {
+    curIdx = k;
+    G = GRIDS[k];
+    try { G.found = JSON.parse(localStorage.getItem("strands:" + G.label)) || []; } catch (e) {}
+    letters = G.rows.join("");
+    sel = [];
+    dragging = false;
+    themeEl.textContent = "Thème : « " + G.theme + " » (" + G.label + ")";
+    buildGrid();
+    renderAll();
+  }
+
+  function adjacent(a, b) {
+    const ar = Math.floor(a / COLS), ac = a % COLS;
+    const br = Math.floor(b / COLS), bc = b % COLS;
+    return Math.abs(ar - br) <= 1 && Math.abs(ac - bc) <= 1 && a !== b;
+  }
+
+  // Case la plus proche du doigt, seulement s'il est assez près de son centre
+  function cellAt(x, y) {
+    const cells = gridEl.querySelectorAll(".cell");
+    let best = null, bestD = Infinity, size = 0;
+    cells.forEach(c => {
+      const r = c.getBoundingClientRect();
+      size = Math.max(size, r.width);
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const d = Math.hypot(x - cx, y - cy);
+      if (d < bestD) { bestD = d; best = parseInt(c.dataset.i, 10); }
+    });
+    if (best === null || bestD > size * 0.4) return null;
+    return best;
+  }
+
+  function addToSel(i) {
+    if (sel.length === 0) { sel.push(i); return; }
+    const last = sel[sel.length - 1];
+    if (i === last) return;
+    if (sel.length > 1 && i === sel[sel.length - 2]) { sel.pop(); return; }
+    if (adjacent(last, i)) { if (!sel.includes(i)) sel.push(i); return; }
+    // Glissement rapide : on comble les cases sautées si elles forment une ligne droite
+    const lr = Math.floor(last / COLS), lc = last % COLS;
+    const ir = Math.floor(i / COLS), ic = i % COLS;
+    const dr = ir - lr, dc = ic - lc;
+    if (dr !== 0 && dc !== 0 && Math.abs(dr) !== Math.abs(dc)) return;
+    const steps = Math.max(Math.abs(dr), Math.abs(dc));
+    for (let s = 1; s <= steps; s++) {
+      const idx = (lr + Math.sign(dr) * s) * COLS + (lc + Math.sign(dc) * s);
+      if (sel.includes(idx)) return;
+      sel.push(idx);
+    }
+  }
+
+  gridEl.addEventListener("pointerdown", e => {
+    if (!G) return;
+    const i = cellAt(e.clientX, e.clientY);
+    if (i === null) return;
+    dragging = true;
+    gridEl.setPointerCapture(e.pointerId);
+    sel = [i];
+    renderAll();
+  });
+  gridEl.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    const i = cellAt(e.clientX, e.clientY);
+    if (i === null) return;
+    const before = sel.length;
+    addToSel(i);
+    if (sel.length !== before) renderAll();
+  });
+  gridEl.addEventListener("pointerup", () => { dragging = false; });
+  gridEl.addEventListener("pointercancel", () => { dragging = false; });
+
+  function snapshot() {
+    G.history.push(JSON.stringify(G.found));
+  }
+
+  function renderSel() {
+    gridEl.querySelectorAll(".cell").forEach(c => {
+      const i = parseInt(c.dataset.i, 10);
+      const isSel = sel.includes(i);
+      const f = G.found.find(f => f.cells.includes(i));
+      c.classList.toggle("sel", isSel);
+      c.classList.toggle("start", sel[0] === i || G.found.some(f => f.cells[0] === i));
+      c.style.background = isSel ? "" : (f ? f.color : "");
+      c.style.color = f && !isSel ? "#111" : "";
+    });
+    const word = sel.map(i => letters[i]).join("");
+    curEl.innerHTML = sel.length
+      ? "Sélection : <b>" + word + "</b> (" + sel.length + " lettres)"
+      : "Glisse sur les lettres pour sélectionner un mot.";
+    addBtn.disabled = sel.length < 2;
+    clearBtn.disabled = sel.length === 0;
+  }
+
+  function renderList() {
+    foundTitle.textContent = "Mots marqués (" + G.found.length + ")";
+    listEl.innerHTML = "";
+    G.found.forEach((f, k) => {
+      const row = document.createElement("div");
+      row.className = "item";
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = f.color;
+      const lbl = document.createElement("span");
+      lbl.className = "lbl";
+      lbl.textContent = f.cells.map(i => letters[i]).join("");
+      row.appendChild(dot);
+      row.appendChild(lbl);
+      row.onclick = () => {
+        snapshot();
+        G.found.splice(k, 1);
+        renderAll();
+      };
+      listEl.appendChild(row);
+    });
+  }
+
+  // Liens discrets entre les lettres : mots marqués (couleur pâle) et sélection en cours (gris)
+  function centerOf(i) {
+    const wr = gridEl.parentElement.getBoundingClientRect();
+    const r = gridEl.children[i].getBoundingClientRect();
+    return (r.left - wr.left + r.width / 2) + "," + (r.top - wr.top + r.height / 2);
+  }
+
+  function linePath(cells, stroke, opacity, width) {
+    if (cells.length < 2) return "";
+    const pts = cells.map(centerOf).join(" ");
+    return '<polyline points="' + pts + '" fill="none" stroke="' + stroke +
+      '" stroke-width="' + width + '" stroke-linecap="round" stroke-linejoin="round" opacity="' + opacity + '"/>';
+  }
+
+  function drawLinks() {
+    if (!G) return;
+    const svg = document.getElementById("links");
+    const wr = gridEl.parentElement.getBoundingClientRect();
+    svg.setAttribute("viewBox", "0 0 " + wr.width + " " + wr.height);
+    let out = "";
+    G.found.forEach(f => { out += linePath(f.cells, f.color, 0.35, 4); });
+    out += linePath(sel, "#888888", 0.6, 3);
+    svg.innerHTML = out;
+  }
+
+  function renderAll() {
+    try { localStorage.setItem("strands:" + G.label, JSON.stringify(G.found)); } catch (e) {}
+    renderSel();
+    renderList();
+    undoBtn.disabled = G.history.length === 0;
+    drawLinks();
+  }
+
+  addBtn.onclick = () => {
+    if (sel.length < 2) return;
+    snapshot();
+    G.found.push({ cells: sel.slice(), color });
+    sel = [];
+    renderAll();
+  };
+  clearBtn.onclick = () => { sel = []; renderAll(); };
+  undoBtn.onclick = () => {
+    if (!G.history.length) return;
+    G.found = JSON.parse(G.history.pop());
+    sel = [];
+    renderAll();
+  };
+
+  window.addEventListener("resize", drawLinks);
+
+  loadGrids().then(() => {
+    GRIDS.forEach((g, k) => {
+      const o = document.createElement("option");
+      o.value = k;
+      o.textContent = g.label + " : " + g.theme;
+      selectEl.appendChild(o);
+    });
+    curIdx = GRIDS.length - 1;
+    selectEl.value = curIdx;
+    selectEl.onchange = () => switchGrid(parseInt(selectEl.value, 10));
+    switchGrid(curIdx);
+  }).catch(() => {
+    themeEl.textContent = "Impossible de charger les grilles. Rafraîchis la page.";
+  });
+</script>
+</body>
+</html>
