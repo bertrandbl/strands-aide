@@ -2,9 +2,9 @@ name: Grille du jour
 
 on:
   schedule:
-    # Peu après minuit à Toronto, puis une seconde fois le matin au cas où
-    - cron: "23 5 * * *"
-    - cron: "23 11 * * *"
+    # Toutes les heures : GitHub retarde souvent les lancements planifiés,
+    # et le script ne fait rien si la grille du jour est déjà là.
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:
